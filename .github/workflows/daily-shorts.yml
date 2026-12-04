@@ -1,7 +1,7 @@
 
 name: Generate Hindi Kids Shorts
 
-on:
+"on":
   workflow_dispatch:
   schedule:
     - cron: "30 3 * * *"
