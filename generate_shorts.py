@@ -1,209 +1,420 @@
+
 from __future__ import annotations
 
 import asyncio
-import os
+import html
+import json
+import random
+import re
 import subprocess
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from textwrap import wrap
 
+import requests
 import edge_tts
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "output"
 WORK = ROOT / "work"
-W, H = 1080, 1920
-VOICE = "hi-IN-SwaraNeural"
-FONT = "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf"
+OUT.mkdir(exist_ok=True)
+WORK.mkdir(exist_ok=True)
 
-# Original, age-appropriate Hindi scripts. No scary or graphic content.
-VIDEOS = [
-    {
-        "category": "कहानी",
-        "title": "छोटी चींटी की बड़ी सीख",
-        "narration": "एक बगीचे में एक छोटी चींटी रहती थी। एक दिन उसे रास्ते में अनाज का दाना मिला। दाना उसके लिए बड़ा था, फिर भी उसने हार नहीं मानी। वह थोड़ा आगे बढ़ी, आराम किया और फिर कोशिश की। आखिरकार वह दाना अपने घर तक ले गई। सीख यह है कि धैर्य और लगातार कोशिश से मुश्किल काम भी आसान हो सकता है।",
-        "scenes": [
-            ("एक सुंदर बगीचा", "जहाँ रहती थी एक छोटी चींटी"),
-            ("मिला अनाज का दाना", "दाना चींटी के लिए बहुत बड़ा था"),
-            ("धीरे-धीरे कोशिश", "थोड़ा चलो, आराम करो, फिर कोशिश करो"),
-            ("मंज़िल मिल गई!", "सीख: धैर्य से काम आसान होता है"),
-        ],
-    },
-    {
-        "category": "ABC और सीखना",
-        "title": "आज सीखें तीन रंग",
-        "narration": "आज हम तीन प्यारे रंग सीखेंगे। पहला है लाल, जैसे टमाटर। दूसरा है पीला, जैसे केला। तीसरा है हरा, जैसे पत्ते। चलो एक बार फिर बोलें—लाल, पीला और हरा। अपने आसपास इन रंगों वाली चीज़ें ढूँढना बहुत मज़ेदार है।",
-        "scenes": [
-            ("रंगों का समय!", "आज सीखेंगे तीन प्यारे रंग"),
-            ("लाल रंग", "टमाटर जैसा लाल"),
-            ("पीला रंग", "पके केले जैसा पीला"),
-            ("हरा रंग", "पेड़ के पत्तों जैसा हरा"),
-        ],
-    },
-    {
-        "category": "जानवरों की दुनिया",
-        "title": "हाथी और उसकी सूँड़",
-        "narration": "हाथी एक बड़ा और समझदार जानवर है। उसकी लंबी सूँड़ बहुत काम आती है। वह सूँड़ से पानी पी सकता है, चीज़ें उठा सकता है और अपने शरीर पर पानी डाल सकता है। हाथी परिवार के साथ रहना पसंद करते हैं। हमें सभी जानवरों के साथ दया और सम्मान से पेश आना चाहिए।",
-        "scenes": [
-            ("मिलिए हाथी से", "एक बड़ा और प्यारा जानवर"),
-            ("लंबी सूँड़", "पानी पीने और चीज़ें उठाने में मदद"),
-            ("पानी की मस्ती", "हाथी सूँड़ से पानी छिड़क सकता है"),
-            ("याद रखें", "जानवरों के साथ दया रखें"),
-        ],
-    },
-    {
-        "category": "मज़ेदार ज्ञान",
-        "title": "इंद्रधनुष कैसे बनता है?",
-        "narration": "क्या आपने बारिश के बाद आसमान में इंद्रधनुष देखा है? जब सूरज की रोशनी पानी की छोटी-छोटी बूँदों से गुजरती है, तो रोशनी अलग-अलग रंगों में दिखाई दे सकती है। इसी से हमें सुंदर इंद्रधनुष दिखता है। प्रकृति सचमुच कमाल की है!",
-        "scenes": [
-            ("आसमान में रंग!", "क्या आपने इंद्रधनुष देखा है?"),
-            ("बारिश की बूँदें", "हवा में पानी की छोटी बूँदें"),
-            ("सूरज की रोशनी", "रोशनी बूँदों से गुजरती है"),
-            ("सुंदर इंद्रधनुष", "प्रकृति के रंग कितने प्यारे हैं"),
-        ],
-    },
-    {
-        "category": "कहानी",
-        "title": "मिल-जुलकर काम",
-        "narration": "एक पेड़ पर दो छोटी चिड़ियाँ रहती थीं। तेज़ हवा के बाद उनका घोंसला थोड़ा बिखर गया। एक चिड़िया तिनके लाई और दूसरी उन्हें सही जगह रखने लगी। दोनों ने मिलकर घोंसला फिर से सजा लिया। सीख यह है कि मिल-जुलकर काम करने से काम आसान और मज़ेदार बन जाता है।",
-        "scenes": [
-            ("दो प्यारी चिड़ियाँ", "एक पेड़ पर उनका छोटा घर"),
-            ("हवा चली", "घोंसले के कुछ तिनके बिखर गए"),
-            ("मिलकर मदद", "एक तिनके लाई, दूसरी सजाने लगी"),
-            ("घर फिर तैयार", "सीख: साथ मिलकर काम करें"),
-        ],
-    },
-    {
-        "category": "ABC और सीखना",
-        "title": "गिनती सीखें 1 से 5",
-        "narration": "चलो आज एक से पाँच तक गिनती सीखें। एक सूरज, दो आँखें, तीन रंगीन गेंदें, चार पहिए और पाँच उँगलियाँ। अब मेरे साथ बोलो—एक, दो, तीन, चार, पाँच। रोज़ थोड़ी-थोड़ी प्रैक्टिस करने से गिनती याद हो जाती है।",
-        "scenes": [
-            ("गिनती का खेल", "आज सीखेंगे एक से पाँच"),
-            ("1 और 2", "एक सूरज, दो आँखें"),
-            ("3 और 4", "तीन गेंदें, चार पहिए"),
-            ("5!", "पाँच उँगलियाँ — शाबाश!"),
-        ],
-    },
-    {
-        "category": "जानवरों की दुनिया",
-        "title": "मधुमक्खी का काम",
-        "narration": "मधुमक्खियाँ फूलों पर जाती हैं और रस इकट्ठा करती हैं। फूलों पर जाते समय वे पराग को एक फूल से दूसरे फूल तक पहुँचाने में भी मदद करती हैं। इस प्रक्रिया को परागण कहते हैं। इससे कई पौधों को फल और बीज बनाने में मदद मिलती है। इसलिए मधुमक्खियाँ प्रकृति के लिए बहुत उपयोगी हैं।",
-        "scenes": [
-            ("नन्ही मधुमक्खी", "फूलों के पास उड़ती हुई"),
-            ("फूलों से रस", "मधुमक्खी रस इकट्ठा करती है"),
-            ("परागण", "फूलों को पराग पहुँचाने में मदद"),
-            ("प्रकृति की दोस्त", "मधुमक्खियाँ बहुत उपयोगी हैं"),
-        ],
-    },
-    {
-        "category": "मज़ेदार ज्ञान",
-        "title": "पेड़ हमारे दोस्त",
-        "narration": "पेड़ हमें कई तरह से मदद करते हैं। वे हवा को बेहतर बनाने में योगदान देते हैं, छाया देते हैं और कई पक्षियों तथा जानवरों को घर देते हैं। कुछ पेड़ों से हमें फल भी मिलते हैं। चलो पौधों की देखभाल करें और पेड़ों को सुरक्षित रखें।",
-        "scenes": [
-            ("पेड़ हमारे दोस्त", "प्रकृति का अनमोल उपहार"),
-            ("ठंडी छाया", "धूप में आराम देती है"),
-            ("पक्षियों का घर", "कई जीव पेड़ों पर रहते हैं"),
-            ("चलो देखभाल करें", "पौधे लगाएँ और पानी दें"),
-        ],
-    },
+WIDTH, HEIGHT = 1080, 1920
+FPS = 30
+
+VOICES = ["hi-IN-SwaraNeural", "hi-IN-MadhurNeural"]
+
+FONT_PATHS = [
+    "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansDevanagariUI-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 ]
 
-def font(size):
-    return ImageFont.truetype(FONT, size=size)
+def get_font(size):
+    for path in FONT_PATHS:
+        if Path(path).exists():
+            return ImageFont.truetype(path, size)
+    return ImageFont.load_default()
 
-def centered(draw, text, y, fnt, color):
-    box = draw.textbbox((0, 0), text, font=fnt)
-    x = (W - (box[2] - box[0])) // 2
-    draw.text((x, y), text, font=fnt, fill=color)
+TITLE_FONT = get_font(76)
+TEXT_FONT = get_font(54)
+SMALL_FONT = get_font(34)
 
-def make_scene(category, heading, body, index, path):
-    palettes = [
-        ((24, 58, 99), (60, 141, 173)),
-        ((87, 58, 122), (209, 107, 165)),
-        ((30, 102, 85), (139, 191, 101)),
-        ((163, 78, 50), (229, 168, 75)),
-    ]
-    c1, c2 = palettes[index % len(palettes)]
-    img = Image.new("RGB", (W, H))
-    pix = img.load()
-    for y in range(H):
-        t = y / (H - 1)
-        col = tuple(int(c1[k] * (1-t) + c2[k] * t) for k in range(3))
-        for x in range(W):
-            pix[x, y] = col
-    d = ImageDraw.Draw(img)
-    d.ellipse((70, 240, 250, 420), fill="#FFFFFF")
-    d.ellipse((830, 330, 1010, 510), fill="#FFE8A3")
-    d.rounded_rectangle((65, 570, 1015, 1420), radius=55,
-                        fill="#FFF9E9", outline="#FFFFFF", width=8)
-    d.rounded_rectangle((105, 110, 975, 230), radius=45, fill="#FFFFFF")
-    centered(d, category, 140, font(54), "#26324A")
-    centered(d, heading, 720, font(72), "#24314A")
-    lines = []
-    for part in body.split("\n"):
-        lines.extend(wrap(part, width=22) or [""])
-    y = 930
-    for line in lines[:5]:
-        centered(d, line, y, font(54), "#26324A")
-        y += 100
-    centered(d, "सीखें • सोचें • मुस्कुराएँ", 1530, font(43), "#FFFFFF")
-    centered(d, f"{index + 1}/4", 1740, font(38), "#FFFFFF")
-    img.save(path)
+STORIES = [
+    {
+        "id": "funny_bear",
+        "category": "Funny Cartoon",
+        "title": "भालू की मजेदार योजना",
+        "scenes": [
+            "एक दिन भालू ने सोचा कि आज वह जंगल का सबसे तेज धावक बनेगा।",
+            "उसने अपने जूते पहने और दौड़ना शुरू किया।",
+            "लेकिन जूते इतने बड़े थे कि भालू बार बार फिसलने लगा।",
+            "खरगोश हँसकर बोला, पहले जूते तो सही पहन लो दोस्त!",
+            "भालू भी हँस पड़ा। उस दिन दौड़ से ज्यादा मजा सबको आया।"
+        ]
+    },
+    {
+        "id": "magic_hat",
+        "category": "Fantasy",
+        "title": "जादुई टोपी का रहस्य",
+        "scenes": [
+            "मीरा को जंगल में एक चमकती हुई जादुई टोपी मिली।",
+            "टोपी पहनते ही उसके सिर पर रंग बिरंगे तारे चमकने लगे।",
+            "तभी एक नन्हा ड्रैगन सामने आया और मदद माँगने लगा।",
+            "मीरा ने टोपी की मदद से उसके लिए चमकता रास्ता बनाया।",
+            "दोनों दोस्त बन गए और खुशी खुशी महल लौट गए।"
+        ]
+    },
+    {
+        "id": "rabbit_adventure",
+        "category": "Animal Adventure",
+        "title": "खरगोश का रोमांचक सफर",
+        "scenes": [
+            "चीकू खरगोश को नदी के पार एक रहस्यमयी चमक दिखाई दी।",
+            "वह अपने दोस्त कछुए के साथ वहाँ जाने निकला।",
+            "रास्ते में उन्हें एक छोटी चिड़िया मिली जिसे रास्ता नहीं पता था।",
+            "दोनों ने चिड़िया की मदद की और साथ में आगे बढ़े।",
+            "चमकती जगह पर उन्हें सुंदर फूलों का बगीचा मिला।"
+        ]
+    },
+    {
+        "id": "monkey_comedy",
+        "category": "Comedy",
+        "title": "बंदर बना शेफ",
+        "scenes": [
+            "मोंटू बंदर ने आज जंगल में शेफ बनने का फैसला किया।",
+            "उसने फल और सब्जियाँ एक बड़े बर्तन में डाल दीं।",
+            "फिर गलती से उसमें केले के छिलके भी डाल दिए।",
+            "पहला निवाला खाते ही सभी दोस्त हँसने लगे।",
+            "मोंटू बोला, अगली बार खाना बनाने की ट्रेनिंग जरूर लूँगा!"
+        ]
+    },
+    {
+        "id": "fox_rainbow",
+        "category": "Fantasy Adventure",
+        "title": "लोमड़ी और इंद्रधनुष",
+        "scenes": [
+            "नन्ही लोमड़ी को बारिश के बाद आसमान में इंद्रधनुष दिखा।",
+            "उसने सोचा कि शायद उसके अंत में खजाना छिपा है।",
+            "वह अपने दोस्तों के साथ पहाड़ी की ओर चल पड़ी।",
+            "वहाँ उन्हें खजाना नहीं, बल्कि रंग बिरंगे फूल मिले।",
+            "लोमड़ी बोली, दोस्तों के साथ सफर ही सबसे बड़ा खजाना है।"
+        ]
+    },
+    {
+        "id": "sleepy_lion",
+        "category": "Funny Animal",
+        "title": "आलसी शेर की कहानी",
+        "scenes": [
+            "जंगल का शेर आज बहुत आलसी महसूस कर रहा था।",
+            "उसने घोषणा की कि आज कोई उसे परेशान नहीं करेगा।",
+            "तभी एक नन्हा बंदर ढोल बजाते हुए वहाँ आ पहुँचा।",
+            "शेर ने आँखें खोलीं और खुद भी नाचने लगा।",
+            "उस दिन जंगल में सबने मिलकर खूब मस्ती की।"
+        ]
+    },
+    {
+        "id": "star_dragon",
+        "category": "Magical Story",
+        "title": "नन्हा ड्रैगन और तारा",
+        "scenes": [
+            "एक नन्हा ड्रैगन आसमान में चमकता तारा देख रहा था।",
+            "उसने अपने पंख फैलाए और तारे के पास उड़ने लगा।",
+            "रास्ते में उसे बादलों के पीछे एक छोटी चिड़िया मिली।",
+            "ड्रैगन ने चिड़िया को सुरक्षित उसके घोंसले तक पहुँचाया।",
+            "दोनों ने रात में चमकते तारों को देखकर खुशी मनाई।"
+        ]
+    },
+    {
+        "id": "penguin_dance",
+        "category": "Comedy",
+        "title": "पेंगुइन का डांस शो",
+        "scenes": [
+            "पिंटू पेंगुइन ने बर्फ पर डांस शो करने का फैसला किया।",
+            "उसने अपने दोस्तों को भी शो में बुलाया।",
+            "जैसे ही संगीत शुरू हुआ, पिंटू फिसलकर घूमने लगा।",
+            "दोस्तों ने सोचा यह तो शानदार डांस स्टेप है!",
+            "सबने मिलकर बर्फ पर मजेदार डांस किया।"
+        ]
+    }
+]
 
-async def make_voice(text, target):
-    await edge_tts.Communicate(text, VOICE, rate="+0%").save(str(target))
+SEARCH_QUERIES = [
+    "funny animal cartoon story ideas for children",
+    "magical fantasy adventure story ideas for kids",
+    "funny cartoon character comedy story ideas",
+    "animal friendship adventure story ideas"
+]
 
-def build_video(video, number, date_key):
-    folder = WORK / f"short_{number}"
-    folder.mkdir(parents=True, exist_ok=True)
-    OUT.mkdir(parents=True, exist_ok=True)
-    images = []
-    for i, (heading, body) in enumerate(video["scenes"]):
-        p = folder / f"scene_{i:02d}.png"
-        make_scene(video["category"], heading, body, i, p)
-        images.append(p)
+def search_inspiration():
+    query = random.choice(SEARCH_QUERIES)
+    print("Searching story inspiration:", query)
 
-    audio = folder / "voice.mp3"
-    asyncio.run(make_voice(video["narration"], audio))
-    probe = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-         "-of", "default=noprint_wrappers=1:nokey=1", str(audio)],
-        check=True, capture_output=True, text=True)
-    duration = max(12.0, float(probe.stdout.strip()) + 1.0)
-    per_scene = duration / len(images)
-    concat = folder / "scenes.txt"
-    with concat.open("w", encoding="utf-8") as f:
-        for p in images:
-            f.write(f"file '{p.as_posix()}'\n")
-            f.write(f"duration {per_scene:.3f}\n")
-        f.write(f"file '{images[-1].as_posix()}'\n")
+    try:
+        response = requests.get(
+            "https://html.duckduckgo.com/html/",
+            params={"q": query},
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=12
+        )
+        response.raise_for_status()
 
-    safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in video["title"])
-    target = OUT / f"{date_key}_short_{number}_{safe}.mp4"
-    subprocess.run([
-        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-        "-f", "concat", "-safe", "0", "-i", str(concat), "-i", str(audio),
-        "-map", "0:v:0", "-map", "1:a:0",
-        "-vf", "scale=1080:1920:force_original_aspect_ratio=decrease,"
-               "pad=1080:1920:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
-        "-r", "30", "-c:v", "libx264", "-preset", "veryfast",
-        "-c:a", "aac", "-b:a", "128k", "-shortest",
-        "-movflags", "+faststart", str(target)
-    ], check=True)
-    print(f"Created {target}")
+        match = re.search(
+            r'class="result__a"[^>]*>(.*?)</a>',
+            response.text,
+            re.S
+        )
+        if match:
+            title = re.sub(r"<.*?>", "", match.group(1))
+            title = html.unescape(title).strip()
+            print("Search inspiration found:", title)
+            return title
+
+    except Exception as error:
+        print("Search unavailable; using original story library:", error)
+
+    return "Original cartoon story ideas"
+
+def choose_story():
+    used_file = OUT / "used_stories.json"
+
+    try:
+        used = json.loads(used_file.read_text(encoding="utf-8"))
+    except Exception:
+        used = []
+
+    available = [s for s in STORIES if s["id"] not in used]
+
+    if not available:
+        used = []
+        available = STORIES[:]
+
+    story = random.choice(available)
+    used.append(story["id"])
+
+    used_file.write_text(
+        json.dumps(used, ensure_ascii=False, indent=2),
+        encoding="utf-8"
+    )
+    return story
+
+def draw_character(draw, x, y, kind, color, frame):
+    # Simple original cartoon character illustration
+    bounce = 18 if frame % 2 else 0
+    y += bounce
+
+    if kind == "rabbit":
+        draw.ellipse((x-75, y-210, x-25, y-65), fill=color)
+        draw.ellipse((x+25, y-210, x+75, y-65), fill=color)
+    elif kind == "bear":
+        draw.ellipse((x-100, y-155, x-35, y-90), fill=color)
+        draw.ellipse((x+35, y-155, x+100, y-90), fill=color)
+
+    draw.ellipse((x-110, y-120, x+110, y+100), fill=color)
+    draw.ellipse((x-68, y-35, x-35, y), fill="white")
+    draw.ellipse((x+35, y-35, x+68, y), fill="white")
+    draw.ellipse((x-54, y-25, x-40, y-5), fill="#222222")
+    draw.ellipse((x+42, y-25, x+56, y-5), fill="#222222")
+    draw.ellipse((x-18, y+18, x+18, y+43), fill="#49302A")
+    draw.arc((x-45, y+25, x+45, y+80), 0, 180, fill="#222222", width=6)
+
+    draw.ellipse((x-90, y+75, x-25, y+140), fill=color)
+    draw.ellipse((x+25, y+75, x+90, y+140), fill=color)
+
+def make_scene_image(story, scene_text, index, search_hint):
+    image = Image.new("RGB", (WIDTH, HEIGHT), "#77C9F2")
+    draw = ImageDraw.Draw(image)
+
+    # Sky gradient
+    for y in range(HEIGHT):
+        blend = y / HEIGHT
+        color = (
+            int(95 + 100 * blend),
+            int(190 + 35 * blend),
+            int(245 - 35 * blend)
+        )
+        draw.line((0, y, WIDTH, y), fill=color)
+
+    # Clouds and landscape
+    draw.ellipse((80, 180, 360, 360), fill="#FFFFFF")
+    draw.ellipse((260, 150, 520, 350), fill="#FFFFFF")
+    draw.ellipse((700, 220, 980, 410), fill="#FFFFFF")
+    draw.rectangle((0, 1380, WIDTH, HEIGHT), fill="#55B86A")
+    draw.ellipse((-200, 1250, 650, 1650), fill="#70CF75")
+    draw.ellipse((450, 1250, 1300, 1680), fill="#48AA60")
+
+    colors = ["#B87945", "#F4A6C1", "#F5C64D", "#8D7CE8"]
+    color = colors[index % len(colors)]
+    kinds = ["bear", "rabbit", "bear", "rabbit", "bear"]
+    kind = kinds[index % len(kinds)]
+
+    draw_character(draw, WIDTH // 2, 1150, kind, color, index)
+
+    # Story title
+    title_box = draw.textbbox((0, 0), story["title"], font=TITLE_FONT)
+    title_width = title_box[2] - title_box[0]
+    draw.text(
+        ((WIDTH-title_width)//2, 95),
+        story["title"],
+        font=TITLE_FONT,
+        fill="#FFFFFF",
+        stroke_width=4,
+        stroke_fill="#49306A"
+    )
+
+    # Scene narration card
+    draw.rounded_rectangle(
+        (65, 1510, 1015, 1810),
+        radius=48,
+        fill="#FFFFFF",
+        outline="#F7D45A",
+        width=8
+    )
+
+    lines = wrap(scene_text, width=25)
+    y = 1570
+    for line in lines[:3]:
+        box = draw.textbbox((0, 0), line, font=TEXT_FONT)
+        text_width = box[2] - box[0]
+        draw.text(
+            ((WIDTH-text_width)//2, y),
+            line,
+            font=TEXT_FONT,
+            fill="#28234B"
+        )
+        y += 78
+
+    draw.text(
+        (70, 1850),
+        "Hindi Kids Story",
+        font=SMALL_FONT,
+        fill="#FFFFFF"
+    )
+
+    path = WORK / f"scene_{index}.png"
+    image.save(path)
+    return path
+
+async def create_voice(text, voice, output_path):
+    communicate = edge_tts.Communicate(
+        text=text,
+        voice=voice,
+        rate="+0%",
+        pitch="+0Hz"
+    )
+    await communicate.save(str(output_path))
+
+def audio_duration(path):
+    result = subprocess.run(
+        [
+            "ffprobe", "-v", "error",
+            "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1",
+            str(path)
+        ],
+        capture_output=True,
+        text=True,
+        check=True
+    )
+    return max(3.0, float(result.stdout.strip()) + 0.4)
+
+def make_video(story, search_hint):
+    clips = []
+
+    for index, narration in enumerate(story["scenes"]):
+        print(f"Creating scene {index + 1}/5")
+
+        image_path = make_scene_image(
+            story, narration, index, search_hint
+        )
+        audio_path = WORK / f"voice_{index}.mp3"
+        clip_path = WORK / f"clip_{index}.mp4"
+
+        voice = VOICES[index % len(VOICES)]
+        asyncio.run(create_voice(narration, voice, audio_path))
+
+        duration = audio_duration(audio_path)
+
+        subprocess.run(
+            [
+                "ffmpeg", "-y",
+                "-loop", "1",
+                "-framerate", str(FPS),
+                "-i", str(image_path),
+                "-i", str(audio_path),
+                "-vf",
+                "scale=1080:1920:force_original_aspect_ratio=increase,"
+                "crop=1080:1920,"
+                "zoompan=z='min(zoom+0.0007,1.06)':d=1:"
+                "s=1080x1920:fps=30,format=yuv420p",
+                "-t", str(duration),
+                "-c:v", "libx264",
+                "-preset", "veryfast",
+                "-pix_fmt", "yuv420p",
+                "-c:a", "aac",
+                "-b:a", "128k",
+                "-shortest",
+                str(clip_path)
+            ],
+            check=True
+        )
+
+        clips.append(clip_path)
+
+    concat_file = WORK / "concat.txt"
+    concat_file.write_text(
+        "".join(f"file '{clip.as_posix()}'\n" for clip in clips),
+        encoding="utf-8"
+    )
+
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    safe_id = re.sub(r"[^a-zA-Z0-9_-]", "_", story["id"])
+    final_path = OUT / f"{safe_id}_{timestamp}.mp4"
+
+    subprocess.run(
+        [
+            "ffmpeg", "-y",
+            "-f", "concat",
+            "-safe", "0",
+            "-i", str(concat_file),
+            "-c:v", "libx264",
+            "-preset", "veryfast",
+            "-pix_fmt", "yuv420p",
+            "-c:a", "aac",
+            "-movflags", "+faststart",
+            str(final_path)
+        ],
+        check=True
+    )
+
+    metadata = {
+        "title": story["title"],
+        "category": story["category"],
+        "search_inspiration": search_hint,
+        "language": "Hindi",
+        "voices": VOICES,
+        "video": final_path.name
+    }
+
+    (OUT / f"{safe_id}_{timestamp}.json").write_text(
+        json.dumps(metadata, ensure_ascii=False, indent=2),
+        encoding="utf-8"
+    )
+
+    print("VIDEO CREATED:", final_path)
 
 def main():
-    now = datetime.now(timezone.utc)
-    date_key = now.strftime("%Y%m%d")
-    if os.getenv("GITHUB_EVENT_NAME") == "schedule":
-        slot = 0 if now.hour < 8 else 1
-        indices = [(now.timetuple().tm_yday * 2 + slot) % len(VIDEOS)]
-    else:
-        start = (now.timetuple().tm_yday * 2) % len(VIDEOS)
-        indices = [start, (start + 1) % len(VIDEOS)]
-    for number, idx in enumerate(indices, start=1):
-        build_video(VIDEOS[idx], number, date_key)
+    print("Starting Hindi Kids Shorts Automation")
+    search_hint = search_inspiration()
+    story = choose_story()
+
+    print("Selected category:", story["category"])
+    print("Selected story:", story["title"])
+
+    make_video(story, search_hint)
+    print("Finished successfully.")
 
 if __name__ == "__main__":
     main()
