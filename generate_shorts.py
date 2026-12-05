@@ -297,14 +297,7 @@ def make_scene_image(story, scene_text, index, search_hint):
     image.save(path)
     return path
 
-async def create_voice(text, voice, output_path):
-    communicate = edge_tts.Communicate(
-        text=text,
-        voice=voice,
-        rate="+0%",
-        pitch="+0Hz"
-    )
-    await communicate.save(str(output_path))
+
 
 def audio_duration(path):
     result = subprocess.run(
@@ -319,6 +312,45 @@ def audio_duration(path):
         check=True
     )
     return max(3.0, float(result.stdout.strip()) + 0.4)
+
+async def create_voice(text, voice, output_path):
+    fallback_voices = [
+        voice,
+        "hi-IN-SwaraNeural",
+        "hi-IN-MadhurNeural"
+    ]
+
+    last_error = None
+
+    for attempt in range(6):
+        selected_voice = fallback_voices[
+            attempt % len(fallback_voices)
+        ]
+
+        try:
+            communicate = edge_tts.Communicate(
+                text=text,
+                voice=selected_voice,
+                rate="-5%",
+                pitch="+0Hz"
+            )
+
+            await communicate.save(str(output_path))
+
+            if Path(output_path).exists() and Path(output_path).stat().st_size > 1000:
+                print("Voice created:", selected_voice)
+                return
+
+        except Exception as error:
+            last_error = error
+            print(
+                f"Voice attempt {attempt + 1} failed: {error}"
+            )
+            await asyncio.sleep(5 * (attempt + 1))
+
+    raise RuntimeError(
+        f"All Hindi voice attempts failed: {last_error}"
+    )
 
 def make_video(story, search_hint):
     clips = []
